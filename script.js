@@ -310,17 +310,28 @@ function renderModel() {
     </section>`;
 }
 function input(name, label, readOnly = false, fallback = '') {
-  const value = question.values[name] ?? fallback;
+  const value = readOnly && fallback !== '' ? fallback : question.values[name] ?? fallback;
   return `<input data-answer name="${name}" aria-label="${label}" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" value="${/^\d*$/.test(value)?value:''}"${readOnly || question.done?' readonly':''}>`;
 }
 const mathLine = text => `<div class="mathline">${text}</div>`;
+function partitionPrompt(q, guided = false) {
+  if (level<4) return '';
+  if (q.strategy.minus) return guided ? 'Subtract the extra groups from the product.' : 'Start with 20 groups. How many groups must you remove?';
+  if (q.customSplit) return guided ? 'Work out each product, then add them together.' : 'How does each part of the model match the equation?';
+  if (level===4) return guided ? 'Work out the product for ten groups first, then the product for the ones.' : 'Think about how to split a teen number into ten and ones.';
+  return guided ? 'Multiply the number of tens, then use place value to turn that result into groups of ten.' : 'Think in blocks of ten rows, then multiply the remaining ones.';
+}
+function fixedPartition(q) {
+  return (!q.strategy.minus && (model.area || q.dividerChosen)) ||
+    (config.support==='full' && (q.stage===0 || config.guided) && !q.freeStrategy);
+}
 function strategyHTML() {
-  const {a,b,strategy,stage} = question;
+  const {a,b,strategy} = question;
   const {first,second,minus} = strategy;
   const operation = minus ? '−' : '+';
   const knownFact = fact(first,b);
   const adjustmentFact = fact(second,b);
-  const fixed = config.support==='full' && (stage===0 || config.guided) && !question.freeStrategy;
+  const fixed = fixedPartition(question);
   let markup = '';
   if (level===3) markup += mathLine(`${a} = ${first} + ${second} &nbsp;·&nbsp; ${fact(a,b)} = (${fact(first,b)}) + (${fact(second,b)})`);
   if (level>=4) {
@@ -446,13 +457,11 @@ function repeatedAddition() {
 function renderPlay() {
   const q = question;
   const { a,b,done,visible } = q;
-  const intro = [
+  const intro = partitionPrompt(q) || [
     `Can you show ${a} groups of ${b}? Shade ${a} rows with ${b} squares in each row.`,
     'Work out the answer. Each row has the same number of squares.',
     'What do you already know? Think about one more or one fewer row or column.',
-    'Split the rows into two groups that are easy to multiply.',
-    'Think about how to split a teen number into ten and ones.',
-    'Think in blocks of ten rows, then multiply the remaining ones.'
+    'Split the rows into two groups that are easy to multiply.'
   ][level];
   const hints = config.support === 'none' && level!==2 || done ? '' : `<div class="tools" aria-label="Scaffolds">
     ${level===2 ? (!visible ? btn('Show model','hint-model') : '')
@@ -465,14 +474,12 @@ function renderPlay() {
   app.innerHTML = title(levels[level][0], `Level ${level+1} · Multiplication practice`) +
     `<div class="progress-wrap"><div class="progress-label"><span>Question ${session.index+1} of ${session.list.length}</span><span>★ ${session.results.length+(done?1:0)} stars ${config.timed?` · <span id="timer">${seconds}s</span>`:''}</span></div><progress aria-label="Questions completed" max="${session.list.length}" value="${session.results.length+(done?1:0)}"></progress></div>
     <div class="play-layout ${visible?'':'single'}">${visible?renderModel():''}
-      <section class="panel question-panel"><span class="eyebrow">${level===2?`Stage ${'ABCD'[q.knownStage]} · ${['Use a given fact','Choose the adjustment','Choose a known fact','Explain your strategy'][q.knownStage]}`:`Question ${session.index+1}`}</span><div class="equation">${fact(a,b)} = ${done?a*b:'?'}</div><p>${intro}</p>
-      ${config.guided&&!done?`<p class="mathline">${[
+      <section class="panel question-panel"><span class="eyebrow">${level===2?`Stage ${'ABCD'[q.knownStage]} · ${['Use a given fact','Choose the adjustment','Choose a known fact','Explain your strategy'][q.knownStage]}`:`Question ${session.index+1}`}</span><div class="equation">${fact(a,b)} = ${done?a*b:'?'}</div><p id="strategy-intro">${intro}</p>
+      ${config.guided&&!done?`<p class="mathline" id="strategy-guide">${partitionPrompt(q,true) || [
         'Start by shading one row. Make each new row the same length.',
         'Try a fact you remember. If you are unsure, draw one equal group at a time.',
         'Try a 10 times fact, a square fact, a 5 times fact or a nearby 11 times fact. Could you add or remove rows or columns?',
-        'Choose a split that gives you at least one multiplication fact you know.',
-        'Work out the product for ten groups first, then the product for the ones.',
-        'Multiply the number of tens, then use place value to turn that result into groups of ten.'
+        'Choose a split that gives you at least one multiplication fact you know.'
       ][level]}</p>`:''}
       <form id="answer-form" novalidate>
         ${level===2 ? knownFactHTML() : `${q.guidedMath?strategyHTML():''}
@@ -518,7 +525,7 @@ function validate() {
     if (shape!=='correct') return model.cells.size===a*b ? `You have the right total. Rearrange it into ${a} rows with ${b} squares in each row.` : `Check the shape. Make ${a} rows with ${b} squares in each row.`;
   }
   if (q.guidedMath) {
-    if (level>=4 && !(config.support==='full' && (q.stage===0 || config.guided) && !q.freeStrategy)) {
+    if (level>=4 && !fixedPartition(q)) {
       if (number('part1')!==first || number('part2')!==second) return minus ? 'Start with 20 groups. How many groups should you remove?' : q.customSplit ? 'Check the two parts shown by the divider. Together they must make the original number of rows.' : 'Split the number into its tens and ones. How many whole tens are there?';
       if (number('factor1')!==first || number('factor2')!==second) return `Use both parts of your partition. Multiply each part by ${b}.`;
     }
@@ -574,7 +581,7 @@ function checkAnswer() {
 function nextQuestion() {
   if (!question.done) return;
   const { a,b,attempts,scaffold,strategy,guidedMath } = question;
-  const method = level===2 ? (question.chosenKnown.operation==='+'?'Adding one group':'Subtracting one group') : level===0 ? 'Equal groups and arrays' : !guidedMath ? 'Multiplication facts' : strategy.minus ? 'Subtracting a known fact' : level===3 ? 'Partitioning an array' : 'Partitioning into tens and ones';
+  const method = level===2 ? (question.chosenKnown.operation==='+'?'Adding one group':'Subtracting one group') : level===0 ? 'Equal groups and arrays' : !guidedMath ? 'Multiplication facts' : strategy.minus ? 'Subtracting a known fact' : level===3 || question.customSplit ? 'Partitioning an array' : 'Partitioning into tens and ones';
   session.results.push({a,b,attempts,scaffold,method});
   session.index++;
   if (session.index < session.list.length) newQuestion();
@@ -695,7 +702,11 @@ function setSplit(raw, update = true, axis = model.columnSplit ? 'column' : 'row
       question.scaffold = true;
       if (level>=3) {
         question.strategy = { first:split,second:question.a-split,minus:false };
-        if (level>=4) question.customSplit = split!==Math.floor(question.a/10)*10;
+        if (level>=4) {
+          question.dividerChosen = true;
+          question.customSplit = split!==Math.floor(question.a/10)*10;
+        }
+        question.message = '';
         question.values = {};
         applyStrategy();
       }
@@ -721,8 +732,12 @@ function setSplit(raw, update = true, axis = model.columnSplit ? 'column' : 'row
   } else if (level>=2) {
     app.querySelector('#strategy-steps').outerHTML = level===2 ? knownFactHTML() : strategyHTML();
     activeInput = null;
-    if (level===2) app.querySelector('#feedback').textContent = '';
+    app.querySelector('#feedback').textContent = '';
+    if (level>=3) app.querySelector('[name=answer]').value = '';
     if (level>=4) {
+      app.querySelector('#strategy-intro').textContent = partitionPrompt(question);
+      const guide = app.querySelector('#strategy-guide');
+      if (guide) guide.textContent = partitionPrompt(question,true);
       const reset = app.querySelector('[data-action=reset-practice-split]');
       if (question.customSplit && !reset) app.querySelector('.model-panel .tools').insertAdjacentHTML('beforeend',btn('Use tens and ones','reset-practice-split'));
       if (!question.customSplit) reset?.remove();
@@ -1130,6 +1145,8 @@ document.addEventListener('click',event=>{
     render();
   } else if (action==='reset-practice-split') {
     const first = Math.floor(question.a/10)*10;
+    question.dividerChosen = true;
+    question.message = '';
     question.customSplit = false;
     question.strategy = { first,second:question.a-first,minus:false };
     question.values = {};
@@ -1138,6 +1155,8 @@ document.addEventListener('click',event=>{
     (app.querySelector('#split-range') || app.querySelector('[data-action=practice-divider]'))?.focus();
   } else if (action==='teen-strategy') {
     const minus = !question.strategy.minus;
+    question.dividerChosen = false;
+    question.message = '';
     question.freeStrategy = minus;
     question.customSplit = false;
     question.strategy = minus ? {first:20,second:20-question.a,minus:true} : {first:10,second:question.a-10,minus:false};
@@ -1166,3 +1185,4 @@ setInterval(()=>{
 },1000);
 applyPreferences();
 render();
+
